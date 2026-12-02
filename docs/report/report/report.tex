@@ -1,0 +1,235 @@
+\documentclass[10pt]{article}
+\usepackage[letterpaper,textwidth=5.5in,textheight=9in,top=1in]{geometry}
+\usepackage{times}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{bayesnet,arrows.meta,positioning,fit}
+\captionsetup{font=small,labelfont=bf}
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parskip}{3pt}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.08}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{5}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+
+\title{\vspace{-0.6em}\Large\bfseries Where Should a Semantic Cache Pool Its Evidence?\\A Mixture-Model Study of Verified Semantic Caching}
+\author{Mishika Ahuja \quad Praavin Kumar \quad Svetya Koppisetty \quad Ved Mistry\\[2pt]
+\small CS275P Probabilistic Machine Learning, University of California, Irvine\\
+\small \url{https://github.com/Mish926/gmm-semantic-cache}}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.2em}
+
+\begin{abstract}
+A semantic cache reuses a large language model's answer for a new prompt that is similar to one it has already answered, but a reused answer can be wrong. vCache~\citep{vcache} gives each cached prompt its own learned similarity threshold and bounds the error rate by a user-chosen $\delta$. We ask where such a cache should pool its evidence: per prompt, per cluster of a von Mises--Fisher mixture fit online over the cache, or over the whole cache. We reimplement vCache (decision-for-decision identical to the authors' code), build an exact simulator of its online protocol, and compare per-prompt, clustered and global pooling, with a parametric threshold model and with conjugate Beta--Bernoulli models, on real LM-Arena prompts (two embedding models) and search queries, 45 runs per method. (1) vCache holds every target but uses only 7--32\% of its error budget. (2) Pooling a single parametric threshold over the whole cache breaks the bound in 27 of 45 runs, by up to $2.2\times$, and a check on held-out development classes did not reveal it. (3) A nonparametric Beta--Bernoulli model pooled over narrow similarity bands holds the bound in all 45 runs, uses 43--80\% of the budget and serves answers from the first repeat of a prompt; it beats vCache at loose targets on LM-Arena but not on search queries. (4) Clustering helps only in a narrow band of the cluster threshold that our development-set selection missed, and a hierarchical combination is too conservative. The online mixture recovers answer classes with 90\% purity without labels.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+A \emph{semantic cache} saves an LLM call by returning the cached answer of the nearest previously seen prompt when the two seem equivalent~\citep{gptcache}, usually by a fixed cosine-similarity threshold that gives no control over how often a wrong answer is served. vCache~\citep{vcache} instead learns, online and per cached prompt, $P(\text{reuse is correct}\mid\text{similarity})$, and uses a randomised serve-or-explore rule that keeps the probability of an error below a target $\delta$. Because each cached prompt learns alone, it must be observed several times before its answer can ever be reused.
+
+This suggests pooling evidence across prompts that behave alike. A mixture model over the cache's embeddings defines such groups, and one parameter moves the pooling from per-prompt (every prompt its own cluster) to global (one cluster). We study this axis with models from the course: an online Dirichlet-process mixture of von Mises--Fisher (vMF) distributions in its small-variance limit, batch EM for a vMF mixture, a logistic threshold model pooled per cluster, and conjugate Beta--Bernoulli models of answer reuse, including a hierarchical empirical-Bayes one. Because our proposal showed that a \emph{pre-filled} cache is too easy to separate methods, we evaluate in vCache's online setting, where the cache starts empty.
+
+\section{Related work}
+\label{sec:related}
+GPTCache~\citep{gptcache} popularised threshold-based semantic caching; MeanCache~\citep{meancache} learns the similarity function with federated learning but still decides with a threshold. vCache~\citep{vcache} introduced per-prompt learned thresholds with a user-defined error bound and released the benchmarks we use. MVR-cache~\citep{mvrcache} improves retrieval with multi-vector prompt representations. Closest to our study, \citet{surplus} observe that vCache leaves most of its error budget unspent and propose \emph{Surplus}, which pools correctness evidence across paraphrase clusters with risk-binned Beta posteriors and an error ledger; they also report that global, prefix-calibrated thresholds can overspend the budget. Our contribution is a controlled comparison of \emph{where} to pool (per prompt, per mixture cluster, global) and of parametric versus conjugate models, not a new state-of-the-art cache. Our clustering builds on vMF mixtures and their EM algorithm~\citep{banerjee2005,dempster1977} and on small-variance asymptotics of Dirichlet-process mixtures~\citep{kulis2012,straub2015}.
+
+\section{Models and algorithms}
+\label{sec:models}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[scale=0.82, every node/.style={transform shape}]
+  % generative model
+  \node[latent] (z) {$z_i$};
+  \node[obs, below left=0.7cm and 0.35cm of z] (x) {$x_i$};
+  \node[obs, below right=0.7cm and 0.35cm of z] (c) {$c_{ij}$};
+  \node[latent, left=0.7cm of z] (pi) {$\pi$};
+  \node[latent, left=0.75cm of x] (mu) {$\mu_k,\kappa_k$};
+  \node[latent, right=0.75cm of c] (rho) {$\rho_{k b}$};
+  \node[const, above=0.35cm of rho] (ab) {$\alpha_0,\beta_0$};
+  \node[obs, below=0.55cm of c] (s) {$s_{ij}$};
+  \edge {pi} {z};
+  \edge {z} {x,c};
+  \edge {mu} {x};
+  \edge {rho} {c};
+  \edge {ab} {rho};
+  \edge {s} {c};
+  \plate {pj} {(c)(s)} {$j$: reuses};
+  \plate {pi_} {(z)(x)(c)(s)(pj)} {$i = 1..N$ cached prompts};
+  \plate {pk} {(mu)} {$k$};
+  \plate {pkb} {(rho)} {$k, b$};
+  % pipeline
+  \begin{scope}[xshift=7.1cm, yshift=0.55cm, node distance=0.42cm,
+     box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum width=3.3cm, inner sep=3pt}]
+    \node[box] (p1) {new prompt $x$: embed, find\\nearest cached prompt $i$, sim.\ $s$};
+    \node[box, below=of p1] (p2) {pool of $i$ (its cluster $k$, or all)\\posterior on correct reuse at $s$};
+    \node[box, below=of p2] (p3) {serve with prob.\ $\min\!\big(1, \tfrac{\delta}{1-\rho_L}\big)$};
+    \node[box, below left=0.42cm and -1.55cm of p3, minimum width=1.5cm] (hit) {hit: serve\\cached answer};
+    \node[box, below right=0.42cm and -1.55cm of p3, minimum width=1.5cm] (miss) {miss: call LLM,\\observe $c$, update};
+    \draw[-{Latex[length=1.6mm]}] (p1) -- (p2);
+    \draw[-{Latex[length=1.6mm]}] (p2) -- (p3);
+    \draw[-{Latex[length=1.6mm]}] (p3) -- (hit);
+    \draw[-{Latex[length=1.6mm]}] (p3) -- (miss);
+  \end{scope}
+\end{tikzpicture}
+\caption{Left: the generative model. Cached prompt $i$ belongs to cluster $z_i$ of a vMF mixture over embeddings $x_i$; a reuse of its answer at similarity $s_{ij}$ (band $b$) is correct ($c_{ij}=1$) with probability $\rho_{kb}$. Right: the cache decision under the online protocol.}
+\label{fig:model}
+\end{figure}
+
+\paragraph{Online protocol.} We simulate exactly the protocol of vCache's benchmark. Prompts arrive one at a time and the cache starts empty. For prompt $q$ the cache finds the nearest cached prompt $i$ by cosine similarity $s$ and either \emph{serves} $i$'s answer (a hit; an error if $i$ and $q$ belong to different answer classes) or \emph{explores}: it calls the LLM, observes whether reusing $i$'s answer would have been correct, $c\in\{0,1\}$, records $(s,c)$, and inserts $q$ only if $c=0$. The \emph{error rate} is wrong answers served divided by all prompts, the quantity vCache bounds by $\delta$; the \emph{hit rate} is answers served divided by all prompts. Nearest neighbours are exact (blocks of 256 prompts share one matrix product; prompts inserted within a block are checked individually).
+
+\paragraph{vCache's parametric threshold model.} For a pool of observations $\{(s_j,c_j)\}$ (two pseudo-observations $(0,0)$ and $(1,1)$ seed every pool), vCache fits $P(c=1\mid s)=\sigma(\gamma(s-t))$ by maximum likelihood, estimates $\mathrm{Var}(\hat t)$ by the delta method (or an empirical table under perfect separation), and computes the exploration probability
+\begin{equation}
+\tau(s) \;=\; \min_{\epsilon\in E}\Big[\,1-\frac{\delta}{1-(1-\epsilon)\,\sigma\!\big(\hat\gamma\,(s-t'_\epsilon)\big)}\Big],\qquad t'_\epsilon=\hat t + z_{1-\epsilon}\sqrt{\mathrm{Var}(\hat t)},
+\label{eq:tau}
+\end{equation}
+over a grid $E$ of 50 confidence levels; the cache explores with probability $\tau$ and never serves before a pool holds six observations. \emph{vCache} keeps one pool per cached prompt; \emph{vCache-global} one pool for the cache. Our \emph{cluster-pooled vCache} keeps one pool per mixture cluster.
+
+\paragraph{Online mixture over the cache.} We cluster cached prompts as they are inserted with the small-variance ($\kappa\to\infty$) limit of a Dirichlet-process mixture of vMF distributions~\citep{kulis2012,straub2015}: prompt $x$ joins the cluster whose mean direction $\mu_k$ maximises $\mu_k^\top x$ if $\max_k \mu_k^\top x\ge\lambda$, and otherwise opens a new cluster; $\mu_k = S_k/\lVert S_k\rVert$ with $S_k=\sum_{i\in k}x_i$ is updated incrementally. The threshold $\lambda$ interpolates between per-prompt ($\lambda>1$, which we verify reproduces vCache exactly) and global pooling (small $\lambda$). To study the mixture itself we also fit a $K$-component vMF mixture $p(x)=\sum_k \pi_k C_d(\kappa_k)\exp(\kappa_k\mu_k^\top x)$ by batch EM: the E-step computes responsibilities $r_{ik}\propto\pi_k C_d(\kappa_k)e^{\kappa_k\mu_k^\top x_i}$; the M-step sets $\pi_k=\tfrac1N\sum_i r_{ik}$, $\mu_k=R_k/\lVert R_k\rVert$ with $R_k=\sum_i r_{ik}x_i$, and $\kappa_k=\bar r_k(d-\bar r_k^2)/(1-\bar r_k^2)$ with $\bar r_k=\lVert R_k\rVert/\sum_i r_{ik}$~\citep{banerjee2005}. $\log C_d(\kappa)$ uses a uniform asymptotic expansion of $\log I_{d/2-1}(\kappa)$, since $d=1024$.
+
+\paragraph{Pooled Beta--Bernoulli model (ours).} Instead of a parametric curve, we model the reuse success rate $\rho_{kb}$ of pool $k$ in the similarity band $b=[s-w,\,s]$ (width $w$) with a conjugate prior $\rho_{kb}\sim\mathrm{Beta}(\alpha_0,\beta_0)$ and Bernoulli observations, so that $\rho_{kb}\mid\text{data}\sim\mathrm{Beta}(\alpha_0+C_{kb},\,\beta_0+W_{kb})$, where $C_{kb}$ and $W_{kb}$ count correct and wrong past reuses in the band. Using only observations at similarities at or below $s$ is conservative if correctness rises with similarity. With $\rho_L$ the 5\% posterior quantile, the cache serves with probability $\min(1,\delta/(1-\rho_L))$, so that $P(\text{serve and wrong})\le\delta$ whenever $\rho\ge\rho_L$; it never serves with fewer than six relevant observations. We use $\alpha_0=\beta_0=1$.
+
+\paragraph{Hierarchical Beta--Bernoulli model (ours).} To combine pooled and per-prompt evidence, the success rate of cached prompt $i$ gets an empirical-Bayes prior centred on its pool's band rate $\hat p_{kb}=(C_{kb}+1)/(C_{kb}+W_{kb}+2)$: $\rho_i\sim\mathrm{Beta}(m\hat p_{kb},\,m(1-\hat p_{kb}))$, updated with $i$'s own correct and wrong reuses at similarities $\le s$. The prior strength $m$ moves the model from per-prompt ($m\to0$) to pooled ($m\to\infty$); the serve rule is the same.
+
+\section{Experimental setup}
+\label{sec:setup}
+\paragraph{Data.} SemBenchmarkLmArena~\citep{vcache}: 63,796 prompts derived from real LM-Arena user queries in 3,421 classes of paraphrases; a reused answer is correct if both prompts share a class. We use its precomputed 1,024-d e5-large-v2 embeddings~\citep{e5}, as vCache does for this benchmark, and repeat the study with its gte embeddings. As a second benchmark we use SemBenchmarkSearchQueries~\citep{vcache}: 150,000 search-engine queries in 54,804 classes, 43,564 of them single queries, so that far fewer prompts can be served at all (60,000 test-class queries per stream, gte embeddings). We keep the original labels, including the 350 duplicated texts with conflicting classes found in our proposal, so every method faces the same noise.
+
+\paragraph{Splits and selection.} To choose hyperparameters without touching the evaluation data, we split the \emph{classes}: a fixed random 20\% (12,621 prompts) form a development set used only to choose $\lambda$, the band width $w$, and $(\lambda,m)$ for the hierarchical model, each by the highest mean hit rate at $\delta\in\{2\%,5\%\}$ among settings that hold both targets. All methods are evaluated on the other 80\% (51,175 prompts) in three stream orders (the dataset's own order and two shuffles); we report means and standard deviations. A separate run on the first 60,000 prompts of all classes, in the dataset's order, mirrors vCache's published setup. Static thresholds use vCache's grid $\{0.80,\dots,0.99\}$; $\delta\in\{1,2,3,5,7\}\%$.
+
+\paragraph{Implementation and validation.} All code is our own (NumPy, SciPy; scikit-learn only for vCache's logistic fit). We reimplemented vCache's decision rule from the paper (its licence forbids redistributing modified code) and drove it side by side with the authors' unmodified code under a shared seed: on 3,000 real LM-Arena prompts at three $\delta$, our vCache made identical decisions (0 mismatches) and vCache-global matched within a 0.5\% tolerance; on synthetic streams both matched on all 17,994 decisions. Unit tests cover the simulator, EM and the exact reduction of cluster pooling to vCache when every prompt is its own cluster.
+
+\section{Results}
+\label{sec:results}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.52\linewidth}\centering
+\includegraphics[width=\linewidth]{figs/fig_tradeoff_lmarena_e5.png}
+\caption{Hit rate against realised error rate.}\label{fig:tradeoff}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.40\linewidth}\centering
+\includegraphics[width=\linewidth]{figs/fig_guarantee_lmarena_e5.png}
+\caption{Realised error against the target $\delta$.}\label{fig:guarantee}
+\end{subfigure}
+\caption{Test classes, three stream orders (bars: one standard deviation, mostly smaller than the markers). In (a), static thresholds below 0.89 lie beyond the right edge (errors of 13--69\%). In (b), points below the dotted line hold the guarantee.}
+\label{fig:main}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{Hit rate / realised error rate (\%) on the test classes, mean over three stream orders. Bold: highest hit rate among policies whose error stays below $\delta$. The static threshold has no target; its closest points are $t{=}0.99$: 34.6 / 2.28, $t{=}0.98$: 54.6 / 3.42, $t{=}0.97$: 68.4 / 4.34.}
+\label{tab:main}
+\begin{tabular}{lccccc}
+\toprule
+Target $\delta$ & 1\% & 2\% & 3\% & 5\% & 7\% \\
+\midrule
+vCache (per prompt) & \textbf{18.9} / 0.14 & \textbf{35.2} / 0.22 & \textbf{40.4} / 0.37 & 44.4 / 0.57 & 46.8 / 0.77 \\
+vCache-global & 17.9 / \textcolor{red!70!black}{1.52} & 55.5 / \textcolor{red!70!black}{4.28} & 71.4 / \textcolor{red!70!black}{5.17} & 82.0 / \textcolor{red!70!black}{6.01} & 85.9 / 6.51 \\
+Pooled Beta (ours) & 14.1 / 0.78 & 26.7 / 1.52 & 37.8 / 2.25 & \textbf{56.0} / 3.46 & \textbf{70.1} / 4.73 \\
+Hierarchical Beta (ours) & 6.1 / 0.17 & 11.6 / 0.35 & 16.2 / 0.54 & 23.9 / 0.87 & 30.3 / 1.18 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Reproduction.} In vCache's own setup (all classes, dataset order, 60,000 prompts) our vCache serves 18.1--44.4\% of prompts at $\delta=1$--$7\%$ with errors of 0.13--0.65\%, spending 9--13\% of the budget; \citet{surplus}, with another split and orders, report 16.4\% and 30.5\% hits at $\delta=1\%$ and $2\%$ and a ratio of 0.12--0.13, in line with ours.
+
+\paragraph{Which pooling holds the guarantee?} Figure~\ref{fig:guarantee} and Table~\ref{tab:main} show the central result. vCache holds every target but uses only 11--14\% of the budget. vCache-global serves far more prompts but exceeds the target at every $\delta\le5\%$, by up to $2.1\times$ ($4.28\%$ at $\delta=2\%$), although on the development classes it held both targets ($1.99\%$ at $\delta=2\%$). Our dev-based selection therefore chose $\lambda=0.75$, which on these embeddings yields a single cluster, so the selected cluster-pooled vCache coincides with vCache-global (and with a random-cluster ablation of equal size). A parametric curve shared by heterogeneous prompts is simply misspecified, and a held-out check on other classes did not reveal it. The pooled Beta model, also pooled over the whole cache but nonparametric in similarity, holds every target in all three orders and spends 68--78\% of the budget.
+
+\paragraph{Trade-off.} In Figure~\ref{fig:tradeoff}, vCache dominates at low error: at $0.22\%$ error it serves 35\% of prompts, as many as a static threshold of 0.99 does at ten times the error. Above about 2\% error the pooled Beta model traces the static-threshold frontier (37.8\% at 2.25\% vs.\ 34.6\% at 2.28\%; 56.0\% at 3.46\% vs.\ 54.6\% at 3.42\%), with the difference that its error is set in advance rather than discovered afterwards. Between the two, at $\delta\ge5\%$ the Beta model serves 11.6 and 23.3 points more than vCache within the bound, while at $\delta\le3\%$ vCache serves more.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\linewidth]{figs/fig_lambda_lmarena_e5.png}
+\caption{Sweeping the cluster threshold $\lambda$ at $\delta=2\%$ (dataset order, test classes). Large clusters ($\lambda\le0.86$, 3--792 clusters) break the target like vCache-global; small ones ($\lambda\ge0.90$) behave like vCache. Only $\lambda=0.88$ (2,102 clusters) gains: 39.6\% hits at 0.50\% error, against vCache's 35.5\% at 0.23\%.}
+\label{fig:lambda}
+\end{figure}
+
+\paragraph{From per-prompt to global pooling.} Figure~\ref{fig:lambda} sweeps $\lambda$ on the test classes, as an analysis rather than a selection. The transition is sharp: $\lambda\le0.86$ breaks the 2\% target, $\lambda\ge0.90$ is close to vCache (35.1--35.5\% hits), and only a narrow window around $\lambda=0.88$ improves on vCache (+4.1 points of hit rate) while staying far below the target. Nothing in our protocol would have selected this window in advance; it shows that cluster-level pooling can help, not a usable operating point. The hierarchical Beta model is below vCache for every $\lambda$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\linewidth]{figs/fig_coldstart_lmarena_e5.png}
+\caption{Cold start at $\delta=2\%$: hit and error rate of a prompt as a function of how many earlier prompts of its class the stream has shown (test classes, three orders). The dotted line is the target.}
+\label{fig:coldstart}
+\end{figure}
+
+\paragraph{Cold start.} Figure~\ref{fig:coldstart} explains the trade-off. vCache serves almost nothing until a class has appeared four or more times, because each cached prompt needs six observations of its own; from then on its per-prompt thresholds are accurate and its hit rate climbs past 40\%. The pooled Beta model serves roughly 13\% of prompts already at the first repeat, at about 1.1\% error, and stays below the 2\% target at every stage; vCache-global serves even more early but at errors of 2.5--4.6\%. Per-prompt and pooled evidence are complementary: pooling wins early, per-prompt evidence later.
+
+\begin{table}[t]
+\centering\small
+\caption{Robustness: runs whose realised error exceeded the target (of 15: five targets $\times$ three orders), and hit / error rate (\%) at $\delta=5\%$, on the test classes of each setup. Cluster-pooled vCache uses the $\lambda$ chosen on development classes (0.75, 0.60, 0.65).}
+\label{tab:robust}
+\begin{tabular}{llcccc}
+\toprule
+Setup & & vCache & vCache-global & Cluster-pooled & Pooled Beta (ours) \\
+\midrule
+LM-Arena, e5 & runs over $\delta$ & 0 & 12 & 12 & 0 \\
+ & at $\delta=5\%$ & 44.4 / 0.57 & 82.0 / 6.01 & 82.1 / 6.05 & 56.0 / 3.46 \\
+LM-Arena, gte & runs over $\delta$ & 0 & 12 & 6 & 0 \\
+ & at $\delta=5\%$ & 50.4 / 0.41 & 79.9 / 5.86 & 71.4 / 4.10 & 48.8 / 2.66 \\
+SearchQueries, gte & runs over $\delta$ & 0 & 3 & 0 & 0 \\
+ & at $\delta=5\%$ & 7.8 / 1.29 & 11.3 / 4.78 & 11.7 / 4.16 & 5.5 / 2.32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Robustness.} Table~\ref{tab:robust} repeats the comparison with gte embeddings and on search queries. Two results hold everywhere: vCache and the pooled Beta model never exceed their target (0 of 45 runs each), while vCache-global exceeds it in 27 of 45; on LM-Arena with gte it again looked calibrated on the development classes (1.92\% at $\delta=2\%$) and failed on the test classes (3.33\%). Other results depend on the data. The pooled Beta model beats vCache on LM-Arena with gte only at $\delta=7\%$ (58.0\% vs.\ 54.3\%) and never on search queries, where most queries occur once and a static threshold of 0.98 (12.1\% hits at 1.43\% error) serves more than any verified cache at a similar error rate (vCache: 7.8\% at 1.29\%). The cluster-threshold sweep shows the same narrow window with gte embeddings ($\lambda=0.65$: 44.2\% hits at 1.27\% error against vCache's 37.6\% at 0.19\%, at $\delta=2\%$, dataset order), and again the development classes chose a slightly larger pool ($\lambda=0.60$) that exceeds the target in 6 of 15 runs. On search queries the selected clusters hold the target and serve up to 6.3 points more than vCache, but clusters of the same size drawn at random do as well, so there the gain comes from pooling, not from the mixture's geometry.
+
+\paragraph{Why the hierarchical model fails.} The hierarchical model (dev selection: one pool, $m=2$) spends only 16--19\% of its budget and serves less than vCache at every $\delta$. A prompt's \emph{wrong} reuses at any lower similarity count against it at every higher one, and served prompts yield no new observations, so early mistakes dominate. Tying per-prompt evidence to similarity, as vCache does (e.g.\ a per-prompt logistic curve with a pooled prior on $t$), is the natural fix.
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.36\linewidth}\centering
+\includegraphics[width=\linewidth]{figs/fig_em_lmarena_e5.png}
+\caption{Batch EM, vMF mixture, $K=300$.}\label{fig:em}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.38\linewidth}\centering
+\includegraphics[width=\linewidth]{figs/fig_thresholds_lmarena_e5.png}
+\caption{Learned thresholds of 148 clusters ($\lambda=0.88$).}\label{fig:thresholds}
+\end{subfigure}
+\caption{Learned structure. (a) Average log-likelihood per prompt over EM iterations on 20,000 test-class prompts. (b) Per-cluster thresholds $\hat t$ of the cluster-pooled vCache, for clusters with at least 30 observations.}
+\label{fig:structure}
+\end{figure}
+
+\paragraph{Learned structure.} Batch EM on 20,000 test-class prompts raises the average log-likelihood monotonically from 2,131 to 3,025 per prompt (Figure~\ref{fig:em}); with $K=300$ for 2,733 classes, purity is 0.17 (median $\kappa\approx5{,}800$). The online DP-vMF clustering at $\lambda=0.9$ instead opens 2,603 clusters with a purity of 0.90 against the 2,733 answer classes, without seeing any labels: paraphrase classes are geometrically well separated in e5 space. Yet the reuse threshold varies strongly between clusters (Figure~\ref{fig:thresholds}): most lie between 0.85 and 1.0, and clusters with $\hat t\approx1$ are families of near-identical puzzles whose answers differ, e.g.\ ``My boat protrudes 50\,cm above the water\ldots'', letter-counting prompts (``How many R's are in s t R a w b e R R y''), or ``Super Bowl 58'' questions. This heterogeneity is why a single shared threshold breaks the bound.
+
+\section{Discussion, limitations and conclusion}
+\label{sec:discussion}
+Our results support three conclusions about where a verified cache should pool evidence. Pooling a \emph{parametric} threshold over heterogeneous prompts is unsafe, and the failure can be invisible on held-out classes; a \emph{nonparametric}, conjugate model of correctness per similarity band can be pooled safely, but whether its extra hits beat per-prompt evidence depends on the traffic; and per-prompt evidence remains the most valuable once it exists. They agree with \citet{surplus}, whose Surplus cache pools over paraphrase clusters and risk bins and holds $\delta$ with 46--62\% of the budget on LM-Arena; our pooled Beta model is far simpler and needs no clusters, but unlike Surplus it does not beat vCache at strict targets. A hierarchical model that keeps the safety of conjugate pooling and the precision of per-prompt curves is the clearest next step.
+
+\emph{Limitations.} Two benchmarks from one source and two embedding models; exact nearest neighbours; class identity as correctness, label noise included. The good $\lambda$ windows were found on test results. The Beta model's guarantee assumes correctness does not fall with similarity within a band; we verified it empirically, not formally.
+
+\small
+\bibliographystyle{abbrvnat}
+\begin{thebibliography}{11}
+\bibitem[Bang(2023)]{gptcache} F.~Bang. GPTCache: An open-source semantic cache for LLM applications enabling faster answers and cost savings. In \emph{Workshop for NLP Open Source Software (NLP-OSS)}, 2023.
+\bibitem[Banerjee et~al.(2005)]{banerjee2005} A.~Banerjee, I.~S. Dhillon, J.~Ghosh, and S.~Sra. Clustering on the unit hypersphere using von Mises--Fisher distributions. \emph{Journal of Machine Learning Research}, 6:1345--1382, 2005.
+\bibitem[Cui et~al.(2026)]{surplus} H.~Cui, Q.~Ma, and Z.~Tang. Semantic caches for LLM web services leave their error budget unspent. arXiv:2611.02498, 2026.
+\bibitem[Dempster et~al.(1977)]{dempster1977} A.~P. Dempster, N.~M. Laird, and D.~B. Rubin. Maximum likelihood from incomplete data via the EM algorithm. \emph{Journal of the Royal Statistical Society, Series B}, 39(1):1--22, 1977.
+\bibitem[Gill et~al.(2025)]{meancache} W.~Gill et~al. MeanCache: User-centric semantic caching for LLM web services. In \emph{IEEE IPDPS}, 2025.
+\bibitem[Kulis and Jordan(2012)]{kulis2012} B.~Kulis and M.~I. Jordan. Revisiting k-means: New algorithms via Bayesian nonparametrics. In \emph{ICML}, 2012.
+\bibitem[Noshad et~al.(2026)]{mvrcache} A.~Noshad, Z.~Zheng, and Y.~Wu. MVR-cache: Optimizing semantic caching via multi-vector retrieval and learned prompt segmentation. In \emph{ICML}, 2026. arXiv:2605.24914.
+\bibitem[Schroeder et~al.(2026)]{vcache} L.~G. Schroeder, A.~Desai, A.~Cuadron, K.~Chu, S.~Liu, M.~Zhao, S.~Krusche, A.~Kemper, M.~Zaharia, and J.~E. Gonzalez. vCache: Verified semantic prompt caching. In \emph{ICLR}, 2026.
+\bibitem[Straub et~al.(2015)]{straub2015} J.~Straub, T.~Campbell, J.~P. How, and J.~W. Fisher~III. Small-variance nonparametric clustering on the hypersphere. In \emph{CVPR}, 2015.
+\bibitem[Wang et~al.(2022)]{e5} L.~Wang, N.~Yang, X.~Huang, B.~Jiao, L.~Yang, D.~Jiang, R.~Majumder, and F.~Wei. Text embeddings by weakly-supervised contrastive pre-training. arXiv:2212.03533, 2022.
+\end{thebibliography}
+
+\end{document}
