@@ -89,3 +89,23 @@ def split_cache_stream(X, labels, prompts, cache_frac=0.5, seed=0) -> CacheExper
         prompts_query=[prompts[i] for i in qi],
         n_answers=len(cached_classes),
     )
+
+
+def class_split_mask(labels, part, dev_frac=0.2, seed=12345):
+    """Rows belonging to a fixed random 20% of classes ('dev') or the remaining 80% ('test').
+
+    Used so that hyperparameters (e.g. the cluster threshold) are chosen on classes that are
+    never part of the evaluation. part = 'all' keeps every row.
+    """
+    labels = np.asarray(labels)
+    if part == "all":
+        return np.ones(len(labels), dtype=bool)
+    classes = np.unique(labels)
+    rng = np.random.default_rng(seed)
+    dev_classes = rng.choice(classes, int(round(dev_frac * len(classes))), replace=False)
+    is_dev = np.isin(labels, dev_classes)
+    if part == "dev":
+        return is_dev
+    if part == "test":
+        return ~is_dev
+    raise ValueError(part)

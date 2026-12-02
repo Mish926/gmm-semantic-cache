@@ -1,0 +1,20 @@
+{
+  "n": 12621,
+  "hit_rate": 0.3704143887172173,
+  "error_rate": 0.002693922827034308,
+  "precision": 0.9927272727272727,
+  "cache_size": 844,
+  "seconds": 38.3,
+  "tag": "lmarena_e5__dev__cluster__p0.02__s-1__n60000__lam0.95",
+  "data": "lmarena_e5",
+  "merged": false,
+  "split": "dev",
+  "method": "cluster",
+  "param": 0.02,
+  "seed": -1,
+  "max_samples": 60000,
+  "lam": 0.95,
+  "n_clusters": 710,
+  "median_cluster_size": 1.0,
+  "max_cluster_size": 26
+}

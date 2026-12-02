@@ -1,0 +1,16 @@
+{
+  "n": 60000,
+  "hit_rate": 0.42623333333333335,
+  "error_rate": 0.0049833333333333335,
+  "precision": 0.9883084382576054,
+  "cache_size": 6944,
+  "seconds": 161.3,
+  "tag": "lmarena_e5__all__local__p0.05__s-1__n60000",
+  "data": "lmarena_e5",
+  "merged": false,
+  "split": "all",
+  "method": "local",
+  "param": 0.05,
+  "seed": -1,
+  "max_samples": 60000
+}
