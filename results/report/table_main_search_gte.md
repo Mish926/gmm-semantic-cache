@@ -1,0 +1,36 @@
+| Method | Target | Hit rate (%) | Error rate (%) | Orders |
+|---|---|---|---|---|
+| Ours: pooled Beta | delta = 0.01 | 1.1 ± 0.0 | 0.45 ± 0.01 | 3 |
+| Ours: pooled Beta | delta = 0.02 | 2.3 ± 0.1 | 0.93 ± 0.02 | 3 |
+| Ours: pooled Beta | delta = 0.03 | 3.3 ± 0.0 | 1.37 ± 0.03 | 3 |
+| Ours: pooled Beta | delta = 0.05 | 5.5 ± 0.0 | 2.32 ± 0.02 | 3 |
+| Ours: pooled Beta | delta = 0.07 | 7.6 ± 0.0 | 3.14 ± 0.08 | 3 |
+| vCache (per-prompt) | delta = 0.01 | 2.3 ± 0.1 | 0.30 ± 0.01 | 3 |
+| vCache (per-prompt) | delta = 0.02 | 4.4 ± 0.1 | 0.57 ± 0.02 | 3 |
+| vCache (per-prompt) | delta = 0.03 | 5.7 ± 0.1 | 0.81 ± 0.04 | 3 |
+| vCache (per-prompt) | delta = 0.05 | 7.8 ± 0.1 | 1.29 ± 0.02 | 3 |
+| vCache (per-prompt) | delta = 0.07 | 9.5 ± 0.1 | 1.68 ± 0.04 | 3 |
+| vCache-global | delta = 0.01 | 2.3 ± 0.1 | 0.99 ± 0.03 | 3 |
+| vCache-global | delta = 0.02 | 4.6 ± 0.1 | 1.94 ± 0.05 | 3 |
+| vCache-global | delta = 0.03 | 7.0 ± 0.1 | 2.91 ± 0.06 | 3 |
+| vCache-global | delta = 0.05 | 11.3 ± 0.2 | 4.78 ± 0.07 | 3 |
+| vCache-global | delta = 0.07 | 15.8 ± 0.2 | 6.70 ± 0.12 | 3 |
+| Cluster-pooled vCache | delta = 0.01 | 2.8 ± 0.1 | 0.91 ± 0.01 | 3 |
+| Cluster-pooled vCache | delta = 0.02 | 5.2 ± 0.0 | 1.75 ± 0.01 | 3 |
+| Cluster-pooled vCache | delta = 0.03 | 7.4 ± 0.1 | 2.55 ± 0.04 | 3 |
+| Cluster-pooled vCache | delta = 0.05 | 11.7 ± 0.0 | 4.16 ± 0.06 | 3 |
+| Cluster-pooled vCache | delta = 0.07 | 15.8 ± 0.0 | 5.78 ± 0.11 | 3 |
+| Random-cluster vCache | delta = 0.01 | 2.7 ± 0.1 | 0.96 ± 0.03 | 3 |
+| Random-cluster vCache | delta = 0.02 | 5.4 ± 0.1 | 1.95 ± 0.01 | 3 |
+| Random-cluster vCache | delta = 0.03 | 7.6 ± 0.0 | 2.75 ± 0.02 | 3 |
+| Random-cluster vCache | delta = 0.05 | 12.0 ± 0.1 | 4.56 ± 0.08 | 3 |
+| Random-cluster vCache | delta = 0.07 | 16.0 ± 0.1 | 6.17 ± 0.07 | 3 |
+| Static threshold (GPTCache) | t = 0.8 | 70.3 ± 0.2 | 37.90 ± 0.17 | 3 |
+| Static threshold (GPTCache) | t = 0.83 | 62.9 ± 0.1 | 29.75 ± 0.24 | 3 |
+| Static threshold (GPTCache) | t = 0.86 | 54.9 ± 0.1 | 21.80 ± 0.12 | 3 |
+| Static threshold (GPTCache) | t = 0.89 | 46.0 ± 0.2 | 14.81 ± 0.12 | 3 |
+| Static threshold (GPTCache) | t = 0.92 | 36.3 ± 0.2 | 9.01 ± 0.05 | 3 |
+| Static threshold (GPTCache) | t = 0.95 | 25.4 ± 0.1 | 4.46 ± 0.06 | 3 |
+| Static threshold (GPTCache) | t = 0.97 | 17.1 ± 0.0 | 2.33 ± 0.01 | 3 |
+| Static threshold (GPTCache) | t = 0.98 | 12.1 ± 0.1 | 1.43 ± 0.02 | 3 |
+| Static threshold (GPTCache) | t = 0.99 | 5.7 ± 0.0 | 0.63 ± 0.01 | 3 |
